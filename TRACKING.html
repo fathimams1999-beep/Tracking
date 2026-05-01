@@ -1,0 +1,534 @@
+const PEOPLE = [
+  "Fathima Banu",
+  "Jeyalakshmi Mam",
+  "Ancy Mam",
+  "Suresh Sir",
+  "Palpandi Sir",
+  "Fleix Mam",
+  "Meena Mam"
+];
+
+const PAPER_STATUSES = [
+  "Under Review",
+  "With Editor",
+  "Major Revision",
+  "Minor Revision",
+  "Accepted",
+  "Rejected"
+];
+
+const STORAGE_KEYS = {
+  papers: "rtw_papers",
+  tasks: "rtw_tasks"
+};
+
+function uid(prefix) {
+  return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2, 7)}`;
+}
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function toArray(value) {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function readStore(key) {
+  const raw = localStorage.getItem(key);
+  return raw ? JSON.parse(raw) : [];
+}
+
+function writeStore(key, value) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+let papers = readStore(STORAGE_KEYS.papers);
+let tasks = readStore(STORAGE_KEYS.tasks);
+let activePaperId = "";
+
+const tabButtons = document.querySelectorAll(".tab-btn");
+const tabPanels = document.querySelectorAll(".tab-panel");
+const paperForm = document.getElementById("paperForm");
+const taskForm = document.getElementById("taskForm");
+const statusUpdateForm = document.getElementById("statusUpdateForm");
+
+function initSelects() {
+  const ownerSelects = ["owner", "filterOwner", "taskOwner"];
+  ownerSelects.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === "filterOwner") {
+      el.innerHTML = `<option value="">All</option>${PEOPLE.map((p) => `<option>${p}</option>`).join("")}`;
+    } else {
+      el.innerHTML = PEOPLE.map((p) => `<option>${p}</option>`).join("");
+    }
+  });
+
+  const statusSelects = ["status", "filterStatus", "newStatus"];
+  statusSelects.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === "filterStatus") {
+      el.innerHTML = `<option value="">All</option>${PAPER_STATUSES.map((s) => `<option>${s}</option>`).join("")}`;
+    } else {
+      el.innerHTML = PAPER_STATUSES.map((s) => `<option>${s}</option>`).join("");
+    }
+  });
+
+  const taskStatus = document.getElementById("taskStatus");
+  if (taskStatus) {
+    taskStatus.innerHTML = PAPER_STATUSES.map((s) => `<option>${s}</option>`).join("");
+  }
+}
+
+function saveAll() {
+  writeStore(STORAGE_KEYS.papers, papers);
+  writeStore(STORAGE_KEYS.tasks, tasks);
+}
+
+function showTab(tabId) {
+  tabButtons.forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === tabId));
+  tabPanels.forEach((panel) => panel.classList.toggle("active", panel.id === tabId));
+}
+
+tabButtons.forEach((btn) => btn.addEventListener("click", () => showTab(btn.dataset.tab)));
+
+paperForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = document.getElementById("paperId").value;
+  const draft = {
+    id: id || uid("paper"),
+    title: document.getElementById("title").value.trim(),
+    authors: toArray(document.getElementById("authors").value),
+    correspondingAuthor: document.getElementById("correspondingAuthor").value.trim(),
+    domain: document.getElementById("domain").value.trim(),
+    journal: document.getElementById("journal").value.trim(),
+    ranking: document.getElementById("ranking").value.trim(),
+    plannedDate: document.getElementById("plannedDate").value,
+    submittedDate: document.getElementById("submittedDate").value,
+    manuscriptId: document.getElementById("manuscriptId").value.trim(),
+    status: document.getElementById("status").value,
+    statusUpdatedAt: document.getElementById("statusUpdatedAt").value || today(),
+    notes: document.getElementById("notes").value.trim(),
+    owner: document.getElementById("owner").value,
+    collaborators: toArray(document.getElementById("collaborators").value)
+  };
+
+  if (!draft.title || !draft.owner) {
+    return;
+  }
+
+  const existingIndex = papers.findIndex((paper) => paper.id === draft.id);
+  if (existingIndex >= 0) {
+    const existing = papers[existingIndex];
+    draft.history = existing.history || [];
+    if (existing.status !== draft.status) {
+      draft.history.unshift({
+        id: uid("hist"),
+        status: draft.status,
+        note: "Status changed via edit form",
+        updatedAt: draft.statusUpdatedAt || today()
+      });
+    }
+    papers[existingIndex] = draft;
+  } else {
+    draft.history = [
+      {
+        id: uid("hist"),
+        status: draft.status,
+        note: "Paper created",
+        updatedAt: draft.statusUpdatedAt || today()
+      }
+    ];
+    papers.unshift(draft);
+  }
+
+  saveAll();
+  resetPaperForm();
+  renderAll();
+});
+
+taskForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = document.getElementById("taskId").value;
+  const draft = {
+    id: id || uid("task"),
+    title: document.getElementById("taskTitle").value.trim(),
+    owner: document.getElementById("taskOwner").value,
+    paperId: document.getElementById("taskPaper").value,
+    dueDate: document.getElementById("taskDueDate").value,
+    status: document.getElementById("taskStatus").value
+  };
+
+  if (!draft.title || !draft.owner) {
+    return;
+  }
+
+  const existingIndex = tasks.findIndex((task) => task.id === draft.id);
+  if (existingIndex >= 0) {
+    tasks[existingIndex] = draft;
+  } else {
+    tasks.unshift(draft);
+  }
+
+  saveAll();
+  resetTaskForm();
+  renderAll();
+});
+
+statusUpdateForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!activePaperId) return;
+  const paper = papers.find((item) => item.id === activePaperId);
+  if (!paper) return;
+
+  const status = document.getElementById("newStatus").value;
+  const note = document.getElementById("statusNote").value.trim();
+  paper.status = status;
+  paper.statusUpdatedAt = today();
+  paper.history = paper.history || [];
+  paper.history.unshift({
+    id: uid("hist"),
+    status,
+    note: note || "Manual status update",
+    updatedAt: today()
+  });
+
+  saveAll();
+  document.getElementById("statusNote").value = "";
+  renderAll();
+});
+
+document.getElementById("paperReset").addEventListener("click", resetPaperForm);
+document.getElementById("taskReset").addEventListener("click", resetTaskForm);
+
+["filterOwner", "filterStatus", "filterJournal", "filterFrom", "filterTo"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", renderPapersTable);
+});
+
+document.getElementById("clearFilters").addEventListener("click", () => {
+  ["filterOwner", "filterStatus", "filterJournal", "filterFrom", "filterTo"].forEach((id) => {
+    document.getElementById(id).value = "";
+  });
+  renderPapersTable();
+});
+
+document.getElementById("detailPaperSelect").addEventListener("change", (event) => {
+  activePaperId = event.target.value;
+  renderPaperDetail();
+});
+
+function resetPaperForm() {
+  paperForm.reset();
+  document.getElementById("paperId").value = "";
+  document.getElementById("statusUpdatedAt").value = today();
+  document.getElementById("status").value = PAPER_STATUSES[0];
+  document.getElementById("owner").value = PEOPLE[0];
+}
+
+function resetTaskForm() {
+  taskForm.reset();
+  document.getElementById("taskId").value = "";
+  document.getElementById("taskOwner").value = PEOPLE[0];
+  document.getElementById("taskStatus").value = PAPER_STATUSES[0];
+}
+
+function filteredPapers() {
+  const owner = document.getElementById("filterOwner").value;
+  const status = document.getElementById("filterStatus").value;
+  const journal = document.getElementById("filterJournal").value.trim().toLowerCase();
+  const from = document.getElementById("filterFrom").value;
+  const to = document.getElementById("filterTo").value;
+
+  return papers.filter((paper) => {
+    const ownerMatch = !owner || paper.owner === owner;
+    const statusMatch = !status || paper.status === status;
+    const journalMatch = !journal || (paper.journal || "").toLowerCase().includes(journal);
+    const dateToCheck = paper.submittedDate || paper.plannedDate || "";
+    const fromMatch = !from || (dateToCheck && dateToCheck >= from);
+    const toMatch = !to || (dateToCheck && dateToCheck <= to);
+    return ownerMatch && statusMatch && journalMatch && fromMatch && toMatch;
+  });
+}
+
+function renderPapersTable() {
+  const tbody = document.getElementById("papersTableBody");
+  const rows = filteredPapers().map((paper) => {
+    return `
+      <tr>
+        <td>${paper.title}</td>
+        <td>${paper.journal || "-"}</td>
+        <td>${paper.owner}</td>
+        <td>${paper.status}</td>
+        <td>${paper.plannedDate || "-"}</td>
+        <td>${paper.submittedDate || "-"}</td>
+        <td>
+          <button data-action="edit" data-id="${paper.id}" class="secondary">Edit</button>
+          <button data-action="view" data-id="${paper.id}">Detail</button>
+          <button data-action="delete" data-id="${paper.id}" class="danger">Delete</button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  tbody.innerHTML = rows || `<tr><td colspan="7" class="muted">No papers found.</td></tr>`;
+  tbody.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.id;
+      const action = btn.dataset.action;
+      if (action === "edit") editPaper(id);
+      if (action === "view") {
+        activePaperId = id;
+        document.getElementById("detailPaperSelect").value = id;
+        showTab("paper-detail");
+        renderPaperDetail();
+      }
+      if (action === "delete") removePaper(id);
+    });
+  });
+}
+
+function editPaper(id) {
+  const paper = papers.find((item) => item.id === id);
+  if (!paper) return;
+  document.getElementById("paperId").value = paper.id;
+  document.getElementById("title").value = paper.title || "";
+  document.getElementById("authors").value = (paper.authors || []).join(", ");
+  document.getElementById("correspondingAuthor").value = paper.correspondingAuthor || "";
+  document.getElementById("domain").value = paper.domain || "";
+  document.getElementById("journal").value = paper.journal || "";
+  document.getElementById("ranking").value = paper.ranking || "";
+  document.getElementById("plannedDate").value = paper.plannedDate || "";
+  document.getElementById("submittedDate").value = paper.submittedDate || "";
+  document.getElementById("manuscriptId").value = paper.manuscriptId || "";
+  document.getElementById("status").value = paper.status || PAPER_STATUSES[0];
+  document.getElementById("statusUpdatedAt").value = paper.statusUpdatedAt || today();
+  document.getElementById("owner").value = paper.owner || PEOPLE[0];
+  document.getElementById("collaborators").value = (paper.collaborators || []).join(", ");
+  document.getElementById("notes").value = paper.notes || "";
+  showTab("papers");
+}
+
+function removePaper(id) {
+  papers = papers.filter((item) => item.id !== id);
+  tasks = tasks.filter((task) => task.paperId !== id);
+  if (activePaperId === id) activePaperId = "";
+  saveAll();
+  renderAll();
+}
+
+function renderDashboard() {
+  const statusCards = document.getElementById("statusCards");
+  statusCards.innerHTML = PAPER_STATUSES.map((status) => {
+    const count = papers.filter((paper) => paper.status === status).length;
+    return `<div class="status-card"><p>${status}</p><strong>${count}</strong></div>`;
+  }).join("");
+
+  const deadlineList = document.getElementById("deadlineList");
+  const now = new Date();
+  const next30 = new Date(now);
+  next30.setDate(now.getDate() + 30);
+  const upcoming = papers
+    .filter((paper) => paper.plannedDate)
+    .filter((paper) => {
+      const planned = new Date(paper.plannedDate);
+      return planned >= now && planned <= next30;
+    })
+    .sort((a, b) => (a.plannedDate > b.plannedDate ? 1 : -1))
+    .slice(0, 8);
+
+  deadlineList.innerHTML = upcoming.length
+    ? upcoming.map((paper) => `<li>${paper.title} (${paper.owner}) - ${paper.plannedDate}</li>`).join("")
+    : `<li class="muted">No upcoming deadlines in next 30 days.</li>`;
+
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const monthPapers = papers.filter((paper) => (paper.submittedDate || "").slice(0, 7) === thisMonth);
+  const accepted = monthPapers.filter((paper) => paper.status === "Accepted").length;
+  const rejected = monthPapers.filter((paper) => paper.status === "Rejected").length;
+  const submitted = monthPapers.length;
+  document.getElementById("monthlySummary").innerHTML = `
+    <p><strong>Submitted:</strong> ${submitted}</p>
+    <p><strong>Accepted:</strong> ${accepted}</p>
+    <p><strong>Rejected:</strong> ${rejected}</p>
+  `;
+}
+
+function renderPaperSelects() {
+  const detailSelect = document.getElementById("detailPaperSelect");
+  const taskPaper = document.getElementById("taskPaper");
+  const options = [`<option value="">Select paper</option>`]
+    .concat(papers.map((paper) => `<option value="${paper.id}">${paper.title}</option>`));
+  detailSelect.innerHTML = options.join("");
+  taskPaper.innerHTML = options.join("");
+
+  if (!activePaperId && papers.length) activePaperId = papers[0].id;
+  detailSelect.value = activePaperId || "";
+}
+
+function renderPaperDetail() {
+  const detail = document.getElementById("paperDetailContent");
+  const historyList = document.getElementById("historyList");
+  const paper = papers.find((item) => item.id === activePaperId);
+
+  if (!paper) {
+    detail.innerHTML = `<p class="muted">Select a paper to view details.</p>`;
+    historyList.innerHTML = "";
+    return;
+  }
+
+  detail.innerHTML = `
+    <p><strong>Title:</strong> ${paper.title}</p>
+    <p><strong>Owner:</strong> ${paper.owner}</p>
+    <p><strong>Journal:</strong> ${paper.journal || "-"}</p>
+    <p><strong>Status:</strong> ${paper.status}</p>
+    <p><strong>Manuscript ID:</strong> ${paper.manuscriptId || "-"}</p>
+    <p><strong>Authors:</strong> ${(paper.authors || []).join(", ") || "-"}</p>
+    <p><strong>Notes:</strong> ${paper.notes || "-"}</p>
+  `;
+
+  const history = paper.history || [];
+  historyList.innerHTML = history.length
+    ? history.map((item) => `<li><strong>${item.status}</strong> on ${item.updatedAt}: ${item.note || "-"}</li>`).join("")
+    : `<li class="muted">No status updates yet.</li>`;
+}
+
+function renderTasks() {
+  const container = document.getElementById("taskColumns");
+  const html = PEOPLE.map((person) => {
+    const personTasks = tasks.filter((task) => task.owner === person);
+    return `
+      <div class="task-col">
+        <h3>${person}</h3>
+        ${personTasks.length ? personTasks.map((task) => taskCard(task)).join("") : "<p class='muted'>No tasks.</p>"}
+      </div>
+    `;
+  }).join("");
+  container.innerHTML = html;
+
+  container.querySelectorAll("[data-task-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const taskId = btn.dataset.id;
+      if (btn.dataset.taskAction === "edit") editTask(taskId);
+      if (btn.dataset.taskAction === "delete") deleteTask(taskId);
+      if (btn.dataset.taskAction === "toggle") toggleTask(taskId);
+    });
+  });
+}
+
+function taskCard(task) {
+  const paper = papers.find((item) => item.id === task.paperId);
+  return `
+    <div class="task-item">
+      <p><strong>${task.title}</strong></p>
+      <p class="muted">Paper: ${paper ? paper.title : "-"}</p>
+      <p class="muted">Due: ${task.dueDate || "-"}</p>
+      <p class="muted">Status: ${task.status}</p>
+      <button data-task-action="toggle" data-id="${task.id}" class="secondary">Next Status</button>
+      <button data-task-action="edit" data-id="${task.id}" class="secondary">Edit</button>
+      <button data-task-action="delete" data-id="${task.id}" class="danger">Delete</button>
+    </div>
+  `;
+}
+
+function toggleTask(id) {
+  const task = tasks.find((item) => item.id === id);
+  if (!task) return;
+  const currentIndex = PAPER_STATUSES.indexOf(task.status);
+  const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % PAPER_STATUSES.length : 0;
+  task.status = PAPER_STATUSES[nextIndex];
+  saveAll();
+  renderAll();
+}
+
+function editTask(id) {
+  const task = tasks.find((item) => item.id === id);
+  if (!task) return;
+  document.getElementById("taskId").value = task.id;
+  document.getElementById("taskTitle").value = task.title;
+  document.getElementById("taskOwner").value = task.owner;
+  document.getElementById("taskPaper").value = task.paperId || "";
+  document.getElementById("taskDueDate").value = task.dueDate || "";
+  document.getElementById("taskStatus").value = task.status || PAPER_STATUSES[0];
+  showTab("tasks");
+}
+
+function deleteTask(id) {
+  tasks = tasks.filter((item) => item.id !== id);
+  saveAll();
+  renderAll();
+}
+
+function renderPeopleDashboards() {
+  const container = document.getElementById("peopleBoards");
+  container.innerHTML = PEOPLE.map((person) => {
+    const personPapers = papers.filter((paper) => paper.owner === person);
+    const revisions = personPapers.filter((paper) => ["Minor Revision", "Major Revision"].includes(paper.status));
+    const personTasks = tasks.filter((task) => task.owner === person);
+    return `
+      <div class="card person-board">
+        <h3>${person}</h3>
+        <p><strong>Total Papers:</strong> ${personPapers.length}</p>
+        <p><strong>Pending Revisions:</strong> ${revisions.length}</p>
+        <p><strong>Open Tasks:</strong> ${personTasks.filter((task) => !["Accepted", "Rejected"].includes(task.status)).length}</p>
+        <p class="muted">Recent Papers</p>
+        <ul>
+          ${personPapers.slice(0, 4).map((paper) => `<li>${paper.title} (${paper.status})</li>`).join("") || "<li class='muted'>No papers.</li>"}
+        </ul>
+      </div>
+    `;
+  }).join("");
+}
+
+function ensureSeedData() {
+  if (papers.length || tasks.length) return;
+  papers = [
+    {
+      id: uid("paper"),
+      title: "Urban Air Pollution Mitigation in Megacities",
+      authors: ["Fathima Banu", "Ancy Mam"],
+      correspondingAuthor: "Fathima Banu",
+      domain: "Air quality, urban planning",
+      journal: "Journal of Environmental Systems",
+      ranking: "Scopus Q2",
+      plannedDate: today(),
+      submittedDate: "",
+      manuscriptId: "",
+      status: "With Editor",
+      statusUpdatedAt: today(),
+      notes: "Complete simulation section before submission.",
+      owner: "Fathima Banu",
+      collaborators: ["Ancy Mam"],
+      history: [{ id: uid("hist"), status: "With Editor", note: "Paper created", updatedAt: today() }]
+    }
+  ];
+  tasks = [
+    {
+      id: uid("task"),
+      title: "Revise literature review references",
+      owner: "Jeyalakshmi Mam",
+      paperId: papers[0].id,
+      dueDate: today(),
+      status: "With Editor"
+    }
+  ];
+  saveAll();
+}
+
+function renderAll() {
+  renderDashboard();
+  renderPaperSelects();
+  renderPapersTable();
+  renderPaperDetail();
+  renderTasks();
+  renderPeopleDashboards();
+}
+
+initSelects();
+ensureSeedData();
+resetPaperForm();
+resetTaskForm();
+renderAll();
